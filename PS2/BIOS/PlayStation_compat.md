@@ -24,6 +24,26 @@ Unknown what `TBIN` means. A string in it says `PS compatible mode by M.T.`, whi
 
 The most significant change when transitioning to PSX mode is that the IOP is underclocked to _33.8688 MHz_, the original speed of the PSX. SPU2 also outputs samples at _44.1 KHz_, rather than _48 KHz_.
 
+## EE → IOP RAM window in PSX mode (measured)
+
+The IOP's 2 MB of RAM is mapped into EE address space at `0xBC000000` / `0x1C000000` (see `ps2sdk`'s `ee/sbv/include/smem.h`). It was previously unknown whether this window remains usable once PSX mode is entered, since the SBUS becomes IOP-mastered in that mode.
+
+To measure it, a small PS2SDK EE probe was written (source: [pgif-iop-window-probe](https://github.com/Rob1ts/pgif-iop-window-probe), `probe.c` + `Makefile`). It runs as an app from RiptOPL's Apps list, prints to the debug screen, and:
+
+1. reads the window in normal PS2 mode (read-only sanity check);
+2. asserts the SIF_CTRL bit-19 reset exactly as `PS1DRV` does and waits `1000000h` ticks;
+3. deasserts the reset, then reads and writes the window again.
+
+The probe was run on a **PS2 Slim SCPH-70004** (PGIF / real R3000A IOP) on 2026-12-31. Results:
+
+| Condition | Read | Write |
+|---|---|---|
+| PS2 mode (before reset) | OK (`0x1F0000` → `FF FF…`, `0x500` → `B1 FC…`) | not tested |
+| IOP held in PSX reset | not tested | **hangs the EE** (first write while held) |
+| After deassert, `TBIN` running | **hangs the EE** (first read after deassert) | not reached |
+
+So the window is dead in PSX mode: the first write while the IOP is held in reset, and the first read after deasserting it, both hang the EE. EE-side injection of IOP code through the `0xBC000000` window is not viable on PGIF models. Caveats: single console, one run per probe revision, results from on-screen output and a `probe_log.txt` written to USB before the reset (the fileXio server itself runs on the IOP, so logging stops at the reset). PS2-mode write and post-deassert write were never attempted (the read/write hangs came first). The probe repo documents the full revision history (v1.0 screen-only, v1.1 +USB log, v1.2 log closed before reset, v1.3 skipping held access).
+
 # Hacks
 The overhead of translating GPU commands, combined with the GS being far, far faster than the PSX GPU, means that the emulator will have different timings from a real PSX. Some PSX games are exceptionally sensitive to timings, so the emulator is able to apply various hacks. All hacks are listed below. Note that the hacks aren't actually given names, so they are made up here.  
 - Render Polygon Delay
